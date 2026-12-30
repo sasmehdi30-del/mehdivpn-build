@@ -74,8 +74,9 @@ jobs:
         shell: pwsh
         run: |
           git clone --depth 1 https://github.com/Windscribe/ws-vcpkg-registry.git ws-vcpkg-registry
-          .\ws-vcpkg-registry\install-vcpkg\vcpkg_install.bat C:\vcpkg
-          echo "VCPKG_ROOT=C:\vcpkg" >> $env:GITHUB_ENV
+          .\ws-vcpkg-registry\install-vcpkg\vcpkg_install.bat D:\vcpkg-ws          
+          if (-not (Test-Path D:\vcpkg-ws\scripts\buildsystems\vcpkg.cmake)) { throw "vcpkg toolchain not found after install" }
+          echo "VCPKG_ROOT=D:\vcpkg-ws" >> $env:GITHUB_ENV
 
       - name: Build driver deps (openvpn-dco + wintun)
         shell: pwsh
