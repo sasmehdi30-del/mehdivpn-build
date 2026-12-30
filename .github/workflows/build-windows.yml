@@ -1,0 +1,109 @@
+# MehdiVPN fork build: patched Windscribe Desktop-App installer on a
+# Windows GitHub Actions runner.
+#
+# HOW TO USE (under YOUR OWN GitHub account - nobody else can run this
+# for you without your account/token):
+#   1. Create a new GitHub repo (e.g. mehdivpn-build).
+#   2. Put this file at .github/workflows/build-windows.yml
+#      and anticensorship-defaults.patch at the repo root.
+#   3. Actions tab -> "Build patched Windscribe (Windows)" -> Run workflow.
+#   4. When green, download the artifact "windscribe-patched-installer".
+#
+# Honest limits:
+# - Resulting installer is UNSIGNED (no code-signing certificate):
+#   SmartScreen/UAC warnings, and --dev-mode relaxes runtime signature
+#   verification (per official README). Driver/service signing issues
+#   are possible; test on your PC, keep official app as fallback.
+# - IKEv2 limitation noted in official README is macOS entitlement;
+#   Windows IKEv2 uses OS RAS. Still, prefer WStunnel/Stealth/WireGuard.
+# - Build is heavy (Qt + vcpkg + drivers); expect a long run and
+#   possible upstream breakage. Pin WS_TAG to a known release.
+name: Build patched Windscribe (Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ws_tag:
+        description: "Windscribe Desktop-App release tag"
+        required: true
+        default: "v2.26.9"
+
+env:
+  WS_TAG: ${{ inputs.ws_tag }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Checkout this repo (patch + workflow)
+        uses: actions/checkout@v4
+
+      - name: Clone official Windscribe Desktop-App
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch $env:WS_TAG https://github.com/Windscribe/Desktop-App.git ws
+          git -C ws log --oneline -1
+
+      - name: Apply anti-censorship defaults patch
+        shell: pwsh
+        run: |
+          git -C ws apply --check ../anticensorship-defaults.patch
+          git -C ws apply ../anticensorship-defaults.patch
+          git -C ws diff --stat
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CMake + Ninja
+        shell: pwsh
+        run: |
+          choco install cmake ninja -y --no-progress
+          cmake --version
+          ninja --version
+
+      - name: Install Python build deps
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r ws/tools/requirements.txt
+
+      - name: Set up vcpkg (official ws-vcpkg-registry)
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/Windscribe/ws-vcpkg-registry.git ws-vcpkg-registry
+          .\ws-vcpkg-registry\install-vcpkg\vcpkg_install.bat C:\vcpkg
+          echo "VCPKG_ROOT=C:\vcpkg" >> $env:GITHUB_ENV
+
+      - name: Build driver deps (openvpn-dco + wintun)
+        shell: pwsh
+        working-directory: ws/tools/deps
+        run: |
+          .\install_openvpn_dco.bat
+          .\install_wintun.bat
+
+      # NOTE: ctrld is a separate Control-D binary used for custom DNS.
+      # If build_all complains it is missing, build it from
+      # https://github.com/Control-D-Inc/ctrld and place ctrld.exe where
+      # the build log says (older docs: build-libs/ctrld/ctrld.exe).
+      - name: Build app + installer (dev-mode, unsigned)
+        shell: pwsh
+        working-directory: ws/tools
+        run: .\build_all.bat --dev-mode
+
+      - name: Collect installer
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse ws/build-exe -Filter *.exe | Format-Table FullName, Length
+          New-Item -ItemType Directory -Force artifact | Out-Null
+          Copy-Item ws/build-exe/*.exe artifact/ -ErrorAction SilentlyContinue
+          Get-FileHash artifact/*.exe -Algorithm SHA256 | Format-Table
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windscribe-patched-installer
+          path: artifact/*.exe
+          if-no-files-found: error
