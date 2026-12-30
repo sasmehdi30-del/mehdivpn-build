@@ -1,0 +1,46 @@
+diff --git a/src/client/client-common/types/connectionsettings.cpp b/src/client/client-common/types/connectionsettings.cpp
+index c4970af..6159d72 100644
+--- a/src/client/client-common/types/connectionsettings.cpp
++++ b/src/client/client-common/types/connectionsettings.cpp
+@@ -11,11 +11,10 @@ namespace types {
+ // init with default connection settings
+ ConnectionSettings::ConnectionSettings()
+ {
+-    // take the first supported protocol on this OS (currenty it's WireGuard 443)
+-    QList<Protocol> protocols = Protocol::supportedProtocols();
+-    WS_ASSERT(!protocols.isEmpty());
+-    protocol_ = protocols[0];
+-    port_ = Protocol::defaultPortForProtocol(protocol_);
++    // MehdiVPN: WStunnel:443 manual default (looks like web traffic on filtered networks).
++    protocol_ = Protocol(Protocol::WSTUNNEL);
++    port_ = 443;
++    isAutomatic_ = false;
+ }
+ 
+ ConnectionSettings::ConnectionSettings(Protocol protocol, uint port, bool isAutomatic) :
+diff --git a/src/client/client-common/types/enginesettings.h b/src/client/client-common/types/enginesettings.h
+index 4362a8e..52966db 100644
+--- a/src/client/client-common/types/enginesettings.h
++++ b/src/client/client-common/types/enginesettings.h
+@@ -25,7 +25,7 @@ struct EngineSettingsData : public QSharedData
+ 
+     UPDATE_CHANNEL updateChannel = UPDATE_CHANNEL_RELEASE;
+     bool isTerminateSockets = true;
+-    bool isAPIAntiCensorship = false;      // This option enables the ExtraTLSPadding flag in the wsnet library. It only affects the API access method.
++    bool isAPIAntiCensorship = true; // MehdiVPN: Circumvent Censorship ON by default.      // This option enables the ExtraTLSPadding flag in the wsnet library. It only affects the API access method.
+     bool isAllowLanTraffic = false;
+     types::FirewallSettings firewallSettings;
+     types::ConnectionSettings connectionSettings;
+@@ -40,10 +40,10 @@ struct EngineSettingsData : public QSharedData
+     DecoyTrafficSettings decoyTrafficSettings;
+     QMap<QString, types::ConnectionSettings> networkPreferredProtocols;
+     QString language;
+-    QString amneziawgPreset;
++    QString amneziawgPreset = QStringLiteral("J - Iran Junk Packets"); // MehdiVPN: Iran Amnezia default.
+     QString customSniDomain;
+     SERVER_ROUTING_METHOD_TYPE serverRoutingMethod = SERVER_ROUTING_METHOD_AUTO;
+-    PROTOCOL_TWEAKS_METHOD_TYPE protocolTweaksMethod = PROTOCOL_TWEAKS_METHOD_AUTO;
++    PROTOCOL_TWEAKS_METHOD_TYPE protocolTweaksMethod = PROTOCOL_TWEAKS_METHOD_ENABLED; // MehdiVPN: AmneziaWG tweaks ON.
+     IpStack IpStackEgress = IpStack::kAuto;
+ 
+     void fromJson(const QJsonObject &json);
