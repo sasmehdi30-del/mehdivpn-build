@@ -115,11 +115,16 @@ jobs:
       # <experimental/coroutine> used by upstream engine code. The error
       # itself names the opt-out macro; CL env applies it to every cl.exe
       # invocation in this step without touching upstream sources.
+      # Run #4 then failed at link: _COROUTINE_ABI mismatch (engine WinRT
+      # <experimental/coroutine> =1 vs Qt6Core <coroutine> =2,
+      # LNK2038/LNK1319). The two coroutine uses are internal to
+      # engine/Qt and never cross, so also define MSVC's
+      # _ALLOW_COROUTINE_ABI_MISMATCH opt-out for this step.
       - name: Build app + installer (dev-mode, unsigned)
         shell: pwsh
         working-directory: ws/tools
         env:
-          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS /D_ALLOW_COROUTINE_ABI_MISMATCH
         run: .\build_all.bat --dev-mode
 
       - name: Collect installer
