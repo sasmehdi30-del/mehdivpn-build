@@ -1,0 +1,405 @@
+diff --git a/src/client/client-common/api_responses/portmap.cpp b/src/client/client-common/api_responses/portmap.cpp
+index 3c11abb..bdc2e9b 100644
+--- a/src/client/client-common/api_responses/portmap.cpp
++++ b/src/client/client-common/api_responses/portmap.cpp
+@@ -49,6 +49,11 @@ PortMap::PortMap(const std::string &json) : d(new PortMapData)
+ 
+         d->items_ << portItem;
+     }
++    {   // King mode (added): HTTPS proxy ports, shown in the official protocol list.
++        PortItem king; king.protocol = types::Protocol::KING; king.heading = "King";
++        king.use = "openvpn"; king.ports = {443, 9443};
++        d->items_ << king;
++    }
+     removeUnsupportedProtocols(types::Protocol::supportedProtocols());
+ 
+     if (d->items_.count() > 0) {
+diff --git a/src/client/client-common/types/connectionsettings.cpp b/src/client/client-common/types/connectionsettings.cpp
+index c4970af..575430e 100644
+--- a/src/client/client-common/types/connectionsettings.cpp
++++ b/src/client/client-common/types/connectionsettings.cpp
+@@ -11,11 +11,10 @@ namespace types {
+ // init with default connection settings
+ ConnectionSettings::ConnectionSettings()
+ {
+-    // take the first supported protocol on this OS (currenty it's WireGuard 443)
+-    QList<Protocol> protocols = Protocol::supportedProtocols();
+-    WS_ASSERT(!protocols.isEmpty());
+-    protocol_ = protocols[0];
+-    port_ = Protocol::defaultPortForProtocol(protocol_);
++    // MehdiVPN: WStunnel:443 manual default (looks like web traffic on filtered networks).
++    protocol_ = Protocol(Protocol::KING); // King mode default
++    port_ = 443;
++    isAutomatic_ = false;
+ }
+ 
+ ConnectionSettings::ConnectionSettings(Protocol protocol, uint port, bool isAutomatic) :
+diff --git a/src/client/client-common/types/enginesettings.h b/src/client/client-common/types/enginesettings.h
+index 4362a8e..52966db 100644
+--- a/src/client/client-common/types/enginesettings.h
++++ b/src/client/client-common/types/enginesettings.h
+@@ -25,7 +25,7 @@ struct EngineSettingsData : public QSharedData
+ 
+     UPDATE_CHANNEL updateChannel = UPDATE_CHANNEL_RELEASE;
+     bool isTerminateSockets = true;
+-    bool isAPIAntiCensorship = false;      // This option enables the ExtraTLSPadding flag in the wsnet library. It only affects the API access method.
++    bool isAPIAntiCensorship = true; // MehdiVPN: Circumvent Censorship ON by default.      // This option enables the ExtraTLSPadding flag in the wsnet library. It only affects the API access method.
+     bool isAllowLanTraffic = false;
+     types::FirewallSettings firewallSettings;
+     types::ConnectionSettings connectionSettings;
+@@ -40,10 +40,10 @@ struct EngineSettingsData : public QSharedData
+     DecoyTrafficSettings decoyTrafficSettings;
+     QMap<QString, types::ConnectionSettings> networkPreferredProtocols;
+     QString language;
+-    QString amneziawgPreset;
++    QString amneziawgPreset = QStringLiteral("J - Iran Junk Packets"); // MehdiVPN: Iran Amnezia default.
+     QString customSniDomain;
+     SERVER_ROUTING_METHOD_TYPE serverRoutingMethod = SERVER_ROUTING_METHOD_AUTO;
+-    PROTOCOL_TWEAKS_METHOD_TYPE protocolTweaksMethod = PROTOCOL_TWEAKS_METHOD_AUTO;
++    PROTOCOL_TWEAKS_METHOD_TYPE protocolTweaksMethod = PROTOCOL_TWEAKS_METHOD_ENABLED; // MehdiVPN: AmneziaWG tweaks ON.
+     IpStack IpStackEgress = IpStack::kAuto;
+ 
+     void fromJson(const QJsonObject &json);
+diff --git a/src/client/client-common/types/protocol.cpp b/src/client/client-common/types/protocol.cpp
+index 0826623..5ca1e71 100644
+--- a/src/client/client-common/types/protocol.cpp
++++ b/src/client/client-common/types/protocol.cpp
+@@ -17,6 +17,9 @@ QString Protocol::toShortString() const
+     else if (value_ == IKEV2) {
+         return "ikev2";
+     }
++    else if (value_ == KING) {
++        return "king";
++    }
+     else if (value_ == WIREGUARD) {
+         return "wireguard";
+     }
+@@ -43,6 +46,9 @@ QString Protocol::toLongString() const
+     else if (value_ == WSTUNNEL) {
+         return "WStunnel";
+     }
++    else if (value_ == KING)  {
++        return "King";
++    }
+     else if (value_ == WIREGUARD)  {
+         return "WireGuard";
+     }
+@@ -74,6 +80,11 @@ bool Protocol::isWireGuardProtocol() const
+     return value_ == WIREGUARD;
+ }
+ 
++bool Protocol::isKingProtocol() const
++{
++    return value_ == KING;
++}
++
+ bool Protocol::isValid() const
+ {
+     return value_ != UNINITIALIZED;
+@@ -96,6 +107,9 @@ Protocol Protocol::fromString(const QString &strProtocol)
+     else if (strProtocol.compare("WireGuard", Qt::CaseInsensitive) == 0) {
+         return WIREGUARD;
+     }
++    else if (strProtocol.compare("King", Qt::CaseInsensitive) == 0) {
++        return KING;
++    }
+     else if (strProtocol.compare("IKEv2", Qt::CaseInsensitive) == 0) {
+         return IKEV2;
+     }
+@@ -109,7 +123,7 @@ Protocol Protocol::fromString(const QString &strProtocol)
+ QList<Protocol> types::Protocol::supportedProtocols()
+ {
+ #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+-    return QList<Protocol>() << WIREGUARD << IKEV2 << OPENVPN_UDP << OPENVPN_TCP << STUNNEL << WSTUNNEL;
++    return QList<Protocol>() << WIREGUARD << IKEV2 << OPENVPN_UDP << OPENVPN_TCP << STUNNEL << WSTUNNEL << KING;
+ #elif defined(Q_OS_LINUX)
+     // Currently Linux doesn't support IKEv2
+     return QList<Protocol>() << WIREGUARD << OPENVPN_UDP << OPENVPN_TCP << STUNNEL << WSTUNNEL;
+diff --git a/src/client/client-common/types/protocol.h b/src/client/client-common/types/protocol.h
+index 757defa..083fcd0 100644
+--- a/src/client/client-common/types/protocol.h
++++ b/src/client/client-common/types/protocol.h
+@@ -13,13 +13,14 @@ public:
+         STUNNEL = 3,
+         WSTUNNEL = 4,
+         WIREGUARD = 5,
++        KING = 6,  // King mode: HTTPS-proxy + sing-box TUN (unofficial, added)
+         UNINITIALIZED = 100000
+     };
+ 
+     Protocol() : value_(UNINITIALIZED) {}
+     Protocol(TYPE a) : value_(a) {}
+     Protocol(int a) {
+-        if (a >= 0 && a <= 5) {
++        if (a >= 0 && a <= 6) {
+             value_ = static_cast<TYPE>(a);
+         } else {
+             value_ = UNINITIALIZED;
+@@ -40,6 +41,7 @@ public:
+     bool isStunnelOrWStunnelProtocol() const;
+     bool isIkev2Protocol() const;
+     bool isWireGuardProtocol() const;
++    bool isKingProtocol() const;
+     bool isValid() const;
+ 
+     static Protocol fromString(const QString &strProtocol);
+diff --git a/src/client/engine/engine/connectionmanager/CMakeLists.txt b/src/client/engine/engine/connectionmanager/CMakeLists.txt
+index 2fa91f1..ec98342 100644
+--- a/src/client/engine/engine/connectionmanager/CMakeLists.txt
++++ b/src/client/engine/engine/connectionmanager/CMakeLists.txt
+@@ -9,6 +9,9 @@ target_sources(engine PRIVATE
+     connectors/connectionplatformpolicy.cpp
+     connectors/connectionplatformpolicy.h
+     connectors/iconnection.h
++    connectors/king/kingconnection.cpp
++    connectors/king/kingconnection.h
++    connectors/king/kingsessionparams.h
+     connectors/iconnectionfactory.h
+     connectors/iconnectionplatformpolicy.h
+     connectors/ikev2/ikev2connectionbase.cpp
+diff --git a/src/client/engine/engine/connectionmanager/connectors/connectionfactory.cpp b/src/client/engine/engine/connectionmanager/connectors/connectionfactory.cpp
+index b7f378a..5dbbaa2 100644
+--- a/src/client/engine/engine/connectionmanager/connectors/connectionfactory.cpp
++++ b/src/client/engine/engine/connectionmanager/connectors/connectionfactory.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "engine/connectionmanager/connectrequest.h"
+ #include "engine/connectionmanager/connectors/openvpn/openvpnconnection.h"
++#include "engine/connectionmanager/connectors/king/kingconnection.h"
+ #include "engine/wireguardconfig/getwireguardconfig.h"
+ #include "utils/ws_assert.h"
+ 
+@@ -19,7 +20,9 @@
+ 
+ IConnection *ConnectionFactory::createConnection(types::Protocol protocol, QObject *parent, const ConnectRequest &request)
+ {
+-    if (protocol.isWireGuardProtocol()) {
++    if (protocol.isKingProtocol()) {
++        return new KingConnection(parent, protocol, request.king);
++    } else if (protocol.isWireGuardProtocol()) {
+         return new WireGuardConnection(parent, helper_, protocol, request.wireGuard);
+     } else if (protocol.isOpenVpnProtocol()) {
+         return new OpenVPNConnection(parent, helper_, protocol, request.openVpn);
+diff --git a/src/client/engine/engine/connectionmanager/connectors/king/kingconnection.cpp b/src/client/engine/engine/connectionmanager/connectors/king/kingconnection.cpp
+new file mode 100644
+index 0000000..b1d4d72
+--- /dev/null
++++ b/src/client/engine/engine/connectionmanager/connectors/king/kingconnection.cpp
+@@ -0,0 +1,127 @@
++#include "kingconnection.h"
++#include <QCoreApplication>
++#include <QDir>
++#include <QEventLoop>
++#include <QFile>
++#include <QJsonArray>
++#include <QJsonDocument>
++#include <QJsonObject>
++#include <QNetworkAccessManager>
++#include <QNetworkReply>
++#include <QNetworkRequest>
++#include <QStandardPaths>
++#include <QTimer>
++#include "utils/log/categories.h"
++
++KingConnection::KingConnection(QObject *parent, types::Protocol protocol, const KingSessionParams &params)
++    : IConnection(parent, protocol), params_(params)
++{
++    capabilities_.connectTimeoutMs = 45 * 1000;
++}
++
++QStringList KingConnection::fetchProxyHosts()
++{
++    // Same endpoint the browser extension / WindBro use.
++    const QString url = QStringLiteral("https://assets.windscribe.com/serverlist/chrome/%1/%2")
++                            .arg(params_.isPremium ? 1 : 0).arg(params_.locHash);
++    QNetworkAccessManager nam;
++    QNetworkReply *reply = nam.get(QNetworkRequest(QUrl(url)));
++    QEventLoop loop;
++    QTimer::singleShot(15000, &loop, &QEventLoop::quit);
++    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
++    loop.exec();
++    const QByteArray body = reply->readAll();
++    reply->deleteLater();
++    QStringList hosts;
++    const QJsonArray data = QJsonDocument::fromJson(body).object().value("data").toArray();
++    for (const QJsonValue &locV : data) {
++        const QJsonObject loc = locV.toObject();
++        if (!params_.locationName.isEmpty()
++            && !params_.locationName.contains(loc.value("name").toString(), Qt::CaseInsensitive)
++            && !loc.value("name").toString().contains(params_.locationName, Qt::CaseInsensitive))
++            continue;
++        for (const QJsonValue &gV : loc.value("groups").toArray())
++            for (const QJsonValue &hV : gV.toObject().value("hosts").toArray()) {
++                const QString h = hV.toObject().value("hostname").toString();
++                if (!h.isEmpty()) hosts << h;
++            }
++        if (!hosts.isEmpty()) break;
++    }
++    return hosts.mid(0, 4);
++}
++
++bool KingConnection::launch()
++{
++    const QStringList hosts = fetchProxyHosts();
++    if (hosts.isEmpty()) { qCWarning(LOG_CONNECTION) << "King: no proxy hosts for" << params_.locationName; return false; }
++    QJsonArray outbounds, members;
++    for (int i = 0; i < hosts.size(); ++i) {
++        const QString tag = QStringLiteral("ws-%1").arg(i + 1);
++        members << tag;
++        outbounds << QJsonObject{{"type", "http"}, {"tag", tag}, {"server", hosts[i]},
++            {"server_port", (int)descr_.port ? (int)descr_.port : 443},
++            {"username", params_.serverCredentials.username()},
++            {"password", params_.serverCredentials.password()},
++            {"tls", QJsonObject{{"enabled", true}, {"server_name", hosts[i]}}},
++            {"connect_timeout", "8s"}};
++    }
++    outbounds << QJsonObject{{"type", "urltest"}, {"tag", "proxy"}, {"outbounds", members},
++        {"url", "https://www.gstatic.com/generate_204"}, {"interval", "1m"}, {"tolerance", 150}};
++    outbounds << QJsonObject{{"type", "direct"}, {"tag", "direct"}};
++    const QString logPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/king-engine.log";
++    QJsonObject cfg{
++        {"log", QJsonObject{{"level", "info"}, {"output", logPath}}},
++        {"dns", QJsonObject{
++            {"servers", QJsonArray{QJsonObject{{"type", "https"}, {"tag", "dns-remote"}, {"server", "1.1.1.1"}, {"detour", "proxy"}},
++                                   QJsonObject{{"type", "fakeip"}, {"tag", "dns-fake"}, {"inet4_range", "198.18.0.0/15"}}}},
++            {"rules", QJsonArray{QJsonObject{{"query_type", QJsonArray{"A"}}, {"action", "route"}, {"server", "dns-fake"}}}},
++            {"final", "dns-remote"}, {"strategy", "ipv4_only"}}},
++        {"inbounds", QJsonArray{QJsonObject{{"type", "tun"}, {"tag", "tun-in"}, {"interface_name", "KingVPN"},
++            {"address", QJsonArray{"172.19.0.1/30", "fdfe:dcba:9876::1/126"}},
++            {"mtu", 9000}, {"auto_route", true}, {"strict_route", true}, {"stack", "mixed"}}}},
++        {"outbounds", outbounds},
++        {"route", QJsonObject{
++            {"rules", QJsonArray{QJsonObject{{"action", "sniff"}},
++                                 QJsonObject{{"protocol", "dns"}, {"action", "hijack-dns"}},
++                                 QJsonObject{{"ip_is_private", true}, {"action", "route"}, {"outbound", "direct"}},
++                                 QJsonObject{{"network", "udp"}, {"action", "reject"}}}},
++            {"final", "proxy"}, {"auto_detect_interface", true}}}};
++    configPath_ = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/king-config.json";
++    QFile f(configPath_);
++    if (!f.open(QIODevice::WriteOnly)) return false;
++    f.write(QJsonDocument(cfg).toJson());
++    f.close();
++    const QString exe = QCoreApplication::applicationDirPath() + "/engine/sing-box.exe";
++    proc_ = new QProcess(this);
++    connect(proc_, &QProcess::finished, this, [this](int, QProcess::ExitStatus) {
++        QFile::remove(configPath_);  // holds proxy credentials
++        if (stopping_) { emit disconnected(); return; }
++        if (restarts_ < 3) {  // watchdog
++            ++restarts_; emit reconnecting();
++            QTimer::singleShot(2000 * restarts_, this, [this] {
++                if (!stopping_ && launch()) emit connected(AdapterGatewayInfo());
++                else if (!stopping_) emit error(ConnectError::kNoError);
++            });
++        } else emit error(ConnectError::kNoError);
++    });
++    proc_->start(exe, {"run", "-c", configPath_});
++    if (!proc_->waitForStarted(5000)) return false;
++    // Config (with credentials) is only needed at startup.
++    QTimer::singleShot(3000, this, [this] { QFile::remove(configPath_); });
++    return true;
++}
++
++void KingConnection::startConnect()
++{
++    stopping_ = false; restarts_ = 0;
++    if (launch()) emit connected(AdapterGatewayInfo());
++    else emit error(ConnectError::kNoError);
++}
++void KingConnection::killEngine()
++{
++    if (proc_ && proc_->state() != QProcess::NotRunning) { proc_->terminate(); proc_->waitForFinished(5000); proc_->kill(); }
++    QFile::remove(configPath_);
++}
++void KingConnection::startDisconnect() { stopping_ = true; killEngine(); emit disconnected(); }
++bool KingConnection::isDisconnected() const { return !proc_ || proc_->state() == QProcess::NotRunning; }
++void KingConnection::teardown() { stopping_ = true; killEngine(); }
+diff --git a/src/client/engine/engine/connectionmanager/connectors/king/kingconnection.h b/src/client/engine/engine/connectionmanager/connectors/king/kingconnection.h
+new file mode 100644
+index 0000000..018cfda
+--- /dev/null
++++ b/src/client/engine/engine/connectionmanager/connectors/king/kingconnection.h
+@@ -0,0 +1,28 @@
++#pragma once
++#include <QProcess>
++#include "engine/connectionmanager/connectors/iconnection.h"
++#include "engine/connectionmanager/connectors/king/kingsessionparams.h"
++
++// King connector: fetches the chrome serverlist (proxy hosts) for the selected
++// location, builds a sing-box config (TUN -> HTTPS proxy :443, TCP only, UDP
++// rejected so nothing leaks), launches the bundled sing-box sidecar and
++// supervises it (watchdog restarts). Original GUI/engine flow is untouched.
++class KingConnection : public IConnection
++{
++    Q_OBJECT
++public:
++    KingConnection(QObject *parent, types::Protocol protocol, const KingSessionParams &params);
++    void startConnect() override;
++    void startDisconnect() override;
++    bool isDisconnected() const override;
++    void teardown() override;
++private:
++    QStringList fetchProxyHosts();
++    bool launch();
++    void killEngine();
++    KingSessionParams params_;
++    QProcess *proc_ = nullptr;
++    QString configPath_;
++    bool stopping_ = false;
++    int restarts_ = 0;
++};
+diff --git a/src/client/engine/engine/connectionmanager/connectors/king/kingsessionparams.h b/src/client/engine/engine/connectionmanager/connectors/king/kingsessionparams.h
+new file mode 100644
+index 0000000..78e0967
+--- /dev/null
++++ b/src/client/engine/engine/connectionmanager/connectors/king/kingsessionparams.h
+@@ -0,0 +1,12 @@
++#pragma once
++#include <QString>
++#include "api_responses/servercredentials.h"
++// King mode: Windscribe HTTPS-proxy (browser-extension method) + sing-box TUN,
++// integrated into the official shell. Credentials are the user's own account
++// server credentials already fetched by the official engine; never stored here.
++struct KingSessionParams {
++    api_responses::ServerCredentials serverCredentials;
++    QString locHash;       // session loc_hash for the chrome serverlist
++    bool isPremium = false;
++    QString locationName;  // selected location, matched against serverlist
++};
+diff --git a/src/client/engine/engine/connectionmanager/connectrequest.h b/src/client/engine/engine/connectionmanager/connectrequest.h
+index b155f0e..1df752c 100644
+--- a/src/client/engine/engine/connectionmanager/connectrequest.h
++++ b/src/client/engine/engine/connectionmanager/connectrequest.h
+@@ -3,6 +3,7 @@
+ #include <QSharedPointer>
+ #include "api_responses/portmap.h"
+ #include "engine/connectionmanager/connectors/ikev2/ikev2sessionparams.h"
++#include "engine/connectionmanager/connectors/king/kingsessionparams.h"
+ #include "engine/connectionmanager/connectors/openvpn/openvpnsessionparams.h"
+ #include "engine/connectionmanager/connectors/wireguard/wireguardsessionparams.h"
+ #include "engine/locationsmodel/baselocationinfo.h"
+@@ -17,6 +18,7 @@ struct ConnectRequest
+     OpenVpnSessionParams openVpn;
+     WireGuardSessionParams wireGuard;
+     Ikev2SessionParams ikev2;
++    KingSessionParams king;
+ 
+     QSharedPointer<locationsmodel::BaseLocationInfo> bli;
+     types::ConnectionSettings connectionSettings;
+diff --git a/src/client/engine/engine/engine.cpp b/src/client/engine/engine/engine.cpp
+index 91f4146..0580289 100644
+--- a/src/client/engine/engine/engine.cpp
++++ b/src/client/engine/engine/engine.cpp
+@@ -2929,6 +2929,13 @@ void Engine::doConnect(bool bEmitAuthError)
+ 
+         req.openVpn.ovpnConfig = ovpnConfig;
+         req.openVpn.serverCredentials = ovpnCredentials;
++        {   // King mode params from the already-logged-in official session.
++            api_responses::SessionStatus ss(WSNet::instance()->apiResourcersManager()->sessionStatus());
++            req.king.serverCredentials = ovpnCredentials;
++            req.king.locHash = ss.getRevisionHash();
++            req.king.isPremium = ss.isPremium();
++            req.king.locationName = locationName_;
++        }
+         req.ikev2.serverCredentials = ikev2Credentials;
+         req.connectionSettings = connectionSettings;
+         req.portMap = portMap;
