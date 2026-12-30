@@ -78,6 +78,28 @@ jobs:
           if (-not (Test-Path D:\vcpkg-ws\scripts\buildsystems\vcpkg.cmake)) { throw "vcpkg toolchain not found after install" }
           echo "VCPKG_ROOT=D:\vcpkg-ws" >> $env:GITHUB_ENV
 
+      # Run #2 failed building vcpkg openvpn: MSVC warnings-as-errors
+      # (C2220) on C4047/C4024 bool<->char* conversions in upstream
+      # OpenVPN options.c/ssl.c. The pinned ws-vcpkg-registry portfile
+      # already suppresses /wd4996 /wd4090 the same way; overlay that
+      # exact pinned port with /wd4047 /wd4024 added.
+      - name: Prepare openvpn overlay port (MSVC warnings fix)
+        shell: pwsh
+        run: |
+          $cfg = Get-Content ws/tools/vcpkg/vcpkg-configuration.json -Raw | ConvertFrom-Json
+          $baseline = ($cfg.registries | Where-Object { $_.repository -match 'ws-vcpkg-registry' }).baseline
+          if (-not $baseline) { throw "ws-vcpkg-registry baseline not found" }
+          git -C ws-vcpkg-registry fetch --depth 1 origin $baseline
+          git -C ws-vcpkg-registry checkout -q FETCH_HEAD
+          New-Item -ItemType Directory -Force overlay-ports | Out-Null
+          Copy-Item -Recurse ws-vcpkg-registry/ports/openvpn overlay-ports/openvpn
+          $f = "overlay-ports/openvpn/portfile.cmake"
+          $c = Get-Content $f -Raw
+          if ($c -notmatch [regex]::Escape('/wd4996 /wd4090')) { throw "expected CMAKE_C_FLAGS not found in openvpn portfile" }
+          $c = $c.Replace('/wd4996 /wd4090', '/wd4996 /wd4090 /wd4047 /wd4024')
+          Set-Content $f $c -NoNewline
+          Select-String -Path $f -Pattern 'wd4047'
+          echo "VCPKG_OVERLAY_PORTS=$env:GITHUB_WORKSPACE\overlay-ports" >> $env:GITHUB_ENV
       - name: Build driver deps (openvpn-dco + wintun)
         shell: pwsh
         working-directory: ws/tools/deps
