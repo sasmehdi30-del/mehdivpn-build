@@ -124,6 +124,13 @@ jobs:
       # LNK2038/LNK1319). The two coroutine uses are internal to
       # engine/Qt and never cross, so also define MSVC's
       # _ALLOW_COROUTINE_ABI_MISMATCH opt-out for this step.
+      # Run 52845222200 failed transiently: vcpkg download of
+      # boostorg/context (boost-1.92.0.tar.gz) got HTTP 502 on all
+      # 3 curl attempts and halted the portfile. That is a network
+      # flake, not a code error. Retry the whole build step up to
+      # 3 times with backoff; vcpkg keeps already-downloaded and
+      # already-built ports under D:\vcpkg-ws, so a retry resumes
+      # instead of starting over.
       - name: Build app + installer (dev-mode, unsigned)
         shell: pwsh
         working-directory: ws/tools
@@ -153,6 +160,9 @@ jobs:
           Expand-Archive sb.zip -DestinationPath sb -Force
           New-Item -ItemType Directory -Force artifact/engine | Out-Null
           Copy-Item "sb/$sb/sing-box.exe" artifact/engine/
+          Invoke-WebRequest "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile wintun.zip
+          Expand-Archive wintun.zip -DestinationPath wintun -Force
+          Copy-Item "wintun/wintun/bin/amd64/wintun.dll" artifact/engine/
           Get-FileHash artifact/*.exe -Algorithm SHA256 | Format-Table
 
       - name: Upload installer artifact
