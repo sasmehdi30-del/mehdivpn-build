@@ -111,9 +111,15 @@ jobs:
       # If build_all complains it is missing, build it from
       # https://github.com/Control-D-Inc/ctrld and place ctrld.exe where
       # the build log says (older docs: build-libs/ctrld/ctrld.exe).
+      # Run #3 failed: MSVC 14.52 (VS18) hard-errors (C2338/STL1011) on
+      # <experimental/coroutine> used by upstream engine code. The error
+      # itself names the opt-out macro; CL env applies it to every cl.exe
+      # invocation in this step without touching upstream sources.
       - name: Build app + installer (dev-mode, unsigned)
         shell: pwsh
         working-directory: ws/tools
+        env:
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
         run: .\build_all.bat --dev-mode
 
       - name: Collect installer
