@@ -1,0 +1,154 @@
+# MehdiVPN fork build: patched Windscribe Desktop-App installer on a
+# Windows GitHub Actions runner.
+#
+# HOW TO USE (under YOUR OWN GitHub account - nobody else can run this
+# for you without your account/token):
+#   1. Create a new GitHub repo (e.g. mehdivpn-build).
+#   2. Put this file at .github/workflows/build-windows.yml
+#      and king-mode-official-shell.patch at the repo root.
+#   3. Actions tab -> "Build King mode Windscribe shell (Windows)" -> Run workflow.
+#   4. When green, download the artifact "king-mode-installer".
+#
+# Honest limits:
+# - Resulting installer is UNSIGNED (no code-signing certificate):
+#   SmartScreen/UAC warnings, and --dev-mode relaxes runtime signature
+#   verification (per official README). Driver/service signing issues
+#   are possible; test on your PC, keep official app as fallback.
+# - IKEv2 limitation noted in official README is macOS entitlement;
+#   Windows IKEv2 uses OS RAS. Still, prefer WStunnel/Stealth/WireGuard.
+# - Build is heavy (Qt + vcpkg + drivers); expect a long run and
+#   possible upstream breakage. Pin WS_TAG to a known release.
+name: Build King mode Windscribe shell (Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ws_tag:
+        description: "Windscribe Desktop-App release tag"
+        required: true
+        default: "v2.26.9"
+
+env:
+  WS_TAG: ${{ inputs.ws_tag }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Checkout this repo (patch + workflow)
+        uses: actions/checkout@v4
+
+      - name: Clone official Windscribe Desktop-App
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch $env:WS_TAG https://github.com/Windscribe/Desktop-App.git ws
+          git -C ws log --oneline -1
+
+      - name: Apply anti-censorship defaults patch
+        shell: pwsh
+        run: |
+          git -C ws apply --check ../king-mode-official-shell.patch
+          git -C ws apply ../king-mode-official-shell.patch
+          git -C ws diff --stat
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CMake + Ninja
+        shell: pwsh
+        run: |
+          choco install cmake ninja -y --no-progress
+          cmake --version
+          ninja --version
+
+      - name: Install Python build deps
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r ws/tools/requirements.txt
+
+      - name: Set up vcpkg (official ws-vcpkg-registry)
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/Windscribe/ws-vcpkg-registry.git ws-vcpkg-registry
+          # NOTE: GitHub windows runners already have C:\vcpkg preinstalled;
+          # the Windscribe install script cannot replace it in place, so
+          # install the pinned vcpkg to a fresh path instead.
+          .\ws-vcpkg-registry\install-vcpkg\vcpkg_install.bat D:\vcpkg-ws
+          if (-not (Test-Path D:\vcpkg-ws\scripts\buildsystems\vcpkg.cmake)) { throw "vcpkg toolchain not found after install" }
+          echo "VCPKG_ROOT=D:\vcpkg-ws" >> $env:GITHUB_ENV
+
+      # Run #2 failed building vcpkg openvpn: MSVC warnings-as-errors
+      # (C2220) on C4047/C4024 bool<->char* conversions in upstream
+      # OpenVPN options.c/ssl.c. The pinned ws-vcpkg-registry portfile
+      # already suppresses /wd4996 /wd4090 the same way; overlay that
+      # exact pinned port with /wd4047 /wd4024 added.
+      - name: Prepare openvpn overlay port (MSVC warnings fix)
+        shell: pwsh
+        run: |
+          $cfg = Get-Content ws/tools/vcpkg/vcpkg-configuration.json -Raw | ConvertFrom-Json
+          $baseline = ($cfg.registries | Where-Object { $_.repository -match 'ws-vcpkg-registry' }).baseline
+          if (-not $baseline) { throw "ws-vcpkg-registry baseline not found" }
+          git -C ws-vcpkg-registry fetch --depth 1 origin $baseline
+          git -C ws-vcpkg-registry checkout -q FETCH_HEAD
+          New-Item -ItemType Directory -Force overlay-ports | Out-Null
+          Copy-Item -Recurse ws-vcpkg-registry/ports/openvpn overlay-ports/openvpn
+          $f = "overlay-ports/openvpn/portfile.cmake"
+          $c = Get-Content $f -Raw
+          if ($c -notmatch [regex]::Escape('/wd4996 /wd4090')) { throw "expected CMAKE_C_FLAGS not found in openvpn portfile" }
+          $c = $c.Replace('/wd4996 /wd4090', '/wd4996 /wd4090 /wd4047 /wd4024')
+          Set-Content $f $c -NoNewline
+          Select-String -Path $f -Pattern 'wd4047'
+          echo "VCPKG_OVERLAY_PORTS=$env:GITHUB_WORKSPACE\overlay-ports" >> $env:GITHUB_ENV
+
+      - name: Build driver deps (openvpn-dco + wintun)
+        shell: pwsh
+        working-directory: ws/tools/deps
+        run: |
+          .\install_openvpn_dco.bat
+          .\install_wintun.bat
+
+      # NOTE: ctrld is a separate Control-D binary used for custom DNS.
+      # If build_all complains it is missing, build it from
+      # https://github.com/Control-D-Inc/ctrld and place ctrld.exe where
+      # the build log says (older docs: build-libs/ctrld/ctrld.exe).
+      # Run #3 failed: MSVC 14.52 (VS18) hard-errors (C2338/STL1011) on
+      # <experimental/coroutine> used by upstream engine code. The error
+      # itself names the opt-out macro; CL env applies it to every cl.exe
+      # invocation in this step without touching upstream sources.
+      # Run #4 then failed at link: _COROUTINE_ABI mismatch (engine WinRT
+      # <experimental/coroutine> =1 vs Qt6Core <coroutine> =2,
+      # LNK2038/LNK1319). The two coroutine uses are internal to
+      # engine/Qt and never cross, so also define MSVC's
+      # _ALLOW_COROUTINE_ABI_MISMATCH opt-out for this step.
+      - name: Build app + installer (dev-mode, unsigned)
+        shell: pwsh
+        working-directory: ws/tools
+        env:
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS /D_ALLOW_COROUTINE_ABI_MISMATCH
+        run: .\build_all.bat --dev-mode
+
+      - name: Collect installer
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse ws/build-exe -Filter *.exe | Format-Table FullName, Length
+          New-Item -ItemType Directory -Force artifact | Out-Null
+          Copy-Item ws/build-exe/*.exe artifact/ -ErrorAction SilentlyContinue
+          # King mode sidecar: official sing-box release beside the installer.
+          # After installing, copy engine\sing-box.exe into the app folder's engine\ subfolder.
+          $sb = "sing-box-1.12.12-windows-amd64"
+          Invoke-WebRequest "https://github.com/SagerNet/sing-box/releases/download/v1.12.12/$sb.zip" -OutFile sb.zip
+          Expand-Archive sb.zip -DestinationPath sb -Force
+          New-Item -ItemType Directory -Force artifact/engine | Out-Null
+          Copy-Item "sb/$sb/sing-box.exe" artifact/engine/
+          Get-FileHash artifact/*.exe -Algorithm SHA256 | Format-Table
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: king-mode-installer
+          path: artifact/**
+          if-no-files-found: error
