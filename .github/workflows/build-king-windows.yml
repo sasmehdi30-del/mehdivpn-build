@@ -129,7 +129,7 @@ jobs:
         working-directory: ws/tools
         env:
           CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS /D_ALLOW_COROUTINE_ABI_MISMATCH
-run: |
+        run: |
           $ok = $false
           foreach ($attempt in 1..3) {
             Write-Host "=== build_all attempt $attempt of 3 ==="
